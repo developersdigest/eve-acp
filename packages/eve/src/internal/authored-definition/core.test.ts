@@ -88,6 +88,7 @@ describe("normalizeAgentDefinition", () => {
         model: "openai/gpt-5.5",
         limits: {
           subagents: {
+            maxCallsPerStep: 8,
             maxDepth: 6,
           },
         },
@@ -96,6 +97,7 @@ describe("normalizeAgentDefinition", () => {
     );
 
     expect(definition.limits?.subagents).toEqual({
+      maxCallsPerStep: 8,
       maxDepth: 6,
     });
   });
@@ -107,7 +109,7 @@ describe("normalizeAgentDefinition", () => {
           model: "openai/gpt-5.5",
           limits: {
             subagents: {
-              maxDepth: 0,
+              maxCallsPerStep: 0,
             },
           },
         },

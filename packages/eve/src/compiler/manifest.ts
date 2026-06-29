@@ -365,6 +365,7 @@ const compiledAgentLimitsDefinitionSchema: z.ZodType<CompiledAgentLimitsDefiniti
   .object({
     subagents: z
       .object({
+        maxCallsPerStep: z.number().int().min(1).optional(),
         maxDepth: z.number().int().min(1).optional(),
       })
       .strict()
@@ -785,6 +786,7 @@ function cloneCompiledAgentLimits(
       limits.subagents === undefined
         ? undefined
         : {
+            maxCallsPerStep: limits.subagents.maxCallsPerStep,
             maxDepth: limits.subagents.maxDepth,
           },
   };

@@ -28,6 +28,7 @@ describe("resolveAgent", () => {
       config: {
         limits: {
           subagents: {
+            maxCallsPerStep: 8,
             maxDepth: 6,
           },
         },
@@ -176,6 +177,7 @@ describe("resolveAgent", () => {
       compaction: {},
       limits: {
         subagents: {
+          maxCallsPerStep: 8,
           maxDepth: 6,
         },
       },

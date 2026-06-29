@@ -39,6 +39,7 @@ describe("resolveRuntimeAgentGraph", () => {
       config: {
         limits: {
           subagents: {
+            maxCallsPerStep: 8,
             maxDepth: 6,
           },
         },
@@ -116,6 +117,7 @@ describe("resolveRuntimeAgentGraph", () => {
     expect(graph.root.sandboxRegistry.sandbox?.definition.backend.name).toBe("vercel");
     expect(graph.root.turnAgent.limits).toEqual({
       subagents: {
+        maxCallsPerStep: 8,
         maxDepth: 6,
       },
     });

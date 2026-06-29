@@ -151,13 +151,17 @@ function normalizeAgentSubagentLimitsDefinition(
   message: string,
 ): NonNullable<NonNullable<NormalizedAgentDefinition["limits"]>["subagents"]> {
   const record = expectObjectRecord(value, message);
-  expectOnlyKnownKeys(record, ["maxDepth"], message);
+  expectOnlyKnownKeys(record, ["maxCallsPerStep", "maxDepth"], message);
   const normalizedDefinition: Mutable<
     NonNullable<NonNullable<NormalizedAgentDefinition["limits"]>["subagents"]>
   > = {};
 
   if (record.maxDepth !== undefined) {
     normalizedDefinition.maxDepth = expectPositiveInteger(record.maxDepth, message);
+  }
+
+  if (record.maxCallsPerStep !== undefined) {
+    normalizedDefinition.maxCallsPerStep = expectPositiveInteger(record.maxCallsPerStep, message);
   }
 
   return normalizedDefinition;

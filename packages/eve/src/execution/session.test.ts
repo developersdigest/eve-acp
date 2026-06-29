@@ -234,6 +234,7 @@ describe("createSession", () => {
       turnAgent: createTestTurnAgent({
         limits: {
           subagents: {
+            maxCallsPerStep: 8,
             maxDepth: 6,
           },
         },
@@ -241,6 +242,7 @@ describe("createSession", () => {
     });
 
     expect(getEffectiveSubagentLimits(session.state)).toEqual({
+      maxCallsPerStep: 8,
       maxDepth: 6,
     });
   });
@@ -250,11 +252,13 @@ describe("createSession", () => {
       continuationToken: "child-token",
       sessionId: "sess-child",
       subagentLimits: {
+        maxCallsPerStep: 8,
         maxDepth: 6,
       },
       turnAgent: createTestTurnAgent({
         limits: {
           subagents: {
+            maxCallsPerStep: 5,
             maxDepth: 10,
           },
         },
@@ -262,6 +266,7 @@ describe("createSession", () => {
     });
 
     expect(getEffectiveSubagentLimits(session.state)).toEqual({
+      maxCallsPerStep: 5,
       maxDepth: 6,
     });
   });

@@ -114,14 +114,15 @@ function parseSubagentLimits(value: unknown): AgentSubagentLimitsDefinition | un
     return undefined;
   }
 
-  const record = value as { readonly maxDepth?: unknown };
+  const record = value as { readonly maxCallsPerStep?: unknown; readonly maxDepth?: unknown };
   const maxDepth = parsePositiveInteger(record.maxDepth);
+  const maxCallsPerStep = parsePositiveInteger(record.maxCallsPerStep);
 
-  if (maxDepth === undefined) {
+  if (maxDepth === undefined && maxCallsPerStep === undefined) {
     return undefined;
   }
 
-  return { maxDepth };
+  return { maxCallsPerStep, maxDepth };
 }
 
 function parsePositiveInteger(value: unknown): number | undefined {

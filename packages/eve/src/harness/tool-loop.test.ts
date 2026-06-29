@@ -647,6 +647,7 @@ describe("createToolLoopHarness", () => {
     const session = setSubagentLimitState({
       depth: 1,
       limits: {
+        maxCallsPerStep: 4,
         maxDepth: 1,
       },
       session: createTestSession(),

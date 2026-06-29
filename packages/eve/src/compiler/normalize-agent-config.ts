@@ -148,6 +148,7 @@ function normalizeLimitsDefinition(
       limits.subagents === undefined
         ? undefined
         : {
+            maxCallsPerStep: limits.subagents.maxCallsPerStep,
             maxDepth: limits.subagents.maxDepth,
           },
   };

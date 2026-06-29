@@ -48,6 +48,7 @@ describe("compiledAgentManifestSchema", () => {
       config: {
         limits: {
           subagents: {
+            maxCallsPerStep: 8,
             maxDepth: 6,
           },
         },
@@ -59,6 +60,7 @@ describe("compiledAgentManifestSchema", () => {
     const parsed = compiledAgentManifestSchema.parse(manifest);
 
     expect(parsed.config.limits?.subagents).toEqual({
+      maxCallsPerStep: 8,
       maxDepth: 6,
     });
   });

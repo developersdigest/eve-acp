@@ -106,6 +106,10 @@ export interface AgentSubagentLimitsDefinition {
    * Maximum depth for nested subagent calls. Root sessions are depth 0.
    */
   readonly maxDepth?: number;
+  /**
+   * Maximum number of subagent calls a single model step may dispatch.
+   */
+  readonly maxCallsPerStep?: number;
 }
 
 /**

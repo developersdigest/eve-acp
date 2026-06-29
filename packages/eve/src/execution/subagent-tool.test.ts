@@ -87,6 +87,7 @@ describe("buildSubagentRunInput", () => {
       sessionId: "parent-session",
       subagentDepth: 1,
       subagentLimits: {
+        maxCallsPerStep: 4,
         maxDepth: 4,
       },
       turn: { id: "turn-17", sequence: 5 },
@@ -159,6 +160,7 @@ describe("buildSubagentRunInput", () => {
       sessionId: "intermediate-session",
       subagentDepth: 1,
       subagentLimits: {
+        maxCallsPerStep: 4,
         maxDepth: 4,
       },
       turn: { id: "turn-99", sequence: 1 },

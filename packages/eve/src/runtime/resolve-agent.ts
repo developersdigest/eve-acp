@@ -225,6 +225,7 @@ function createResolvedAgentConfig(manifest: CompiledAgentNodeManifest): Resolve
         manifest.config.limits.subagents === undefined
           ? undefined
           : {
+              maxCallsPerStep: manifest.config.limits.subagents.maxCallsPerStep,
               maxDepth: manifest.config.limits.subagents.maxDepth,
             },
     };

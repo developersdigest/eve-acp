@@ -362,6 +362,88 @@ describe("dispatchRuntimeActionsStep", () => {
     expect(workflowWritesByNamespace.get(DEFAULT_WORKFLOW_STREAM_NAMESPACE)).toBeUndefined();
   });
 
+  it("starts only the first four subagent calls from one dispatch batch", async () => {
+    const compiledArtifactsSource = {} as never;
+    const compiledBundle = {
+      adapterRegistry: {
+        adaptersByKind: new Map([[threadContextAdapter.kind, threadContextAdapter]]),
+      },
+      compiledArtifactsSource,
+      graph: {
+        nodesByNodeId: new Map(),
+        root: {
+          sandboxRegistry: { sandbox: null },
+          turnAgent: TestTurnAgent,
+        },
+      },
+      hookRegistry: createEmptyHookRegistry(),
+      nodeId: "__root__",
+      resolvedAgent: { config: {} },
+      subagentRegistry: {
+        subagentsByNodeId: new Map(),
+      },
+      toolRegistry: {},
+      turnAgent: TestTurnAgent,
+    } as never;
+    vi.mocked(getCompiledRuntimeAgentBundle).mockResolvedValue(compiledBundle);
+    startMock.mockResolvedValue({ runId: "child-run" });
+    getRunMock.mockReturnValue({
+      getReadable: () =>
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.close();
+          },
+        }),
+    });
+
+    const session = setPendingRuntimeActionBatch({
+      actions: Array.from({ length: 5 }, (_, index) => ({
+        callId: `call-${index + 1}`,
+        description: "Launch another copy.",
+        input: { message: `work item ${index + 1}` },
+        kind: "subagent-call" as const,
+        name: "agent",
+        nodeId: "__root__",
+        subagentName: "agent",
+      })),
+      event: { sequence: 0, stepIndex: 0, turnId: "turn_0" },
+      responseMessages: [],
+      session: createStubSession({
+        continuationToken: "http:parent",
+        sessionId: "parent-session",
+      }),
+    });
+    installSessionStoreMocks([session]);
+
+    const sessionState = createStubSessionState({
+      continuationToken: "http:parent",
+      sessionId: "parent-session",
+    });
+
+    const result = await dispatchRuntimeActionsStep({
+      parentContinuationToken: "turn-inbox",
+      parentWritable: createTestWritable(),
+      serializedContext: createSerializedContext(),
+      sessionState,
+    });
+
+    expect(startMock).toHaveBeenCalledTimes(4);
+    expect(result.results).toEqual([
+      {
+        callId: "call-5",
+        isError: true,
+        kind: "subagent-result",
+        output: {
+          code: "EVE_SUBAGENT_STEP_LIMIT_EXCEEDED",
+          message:
+            "This step requested 5 subagent calls, but eve allows 4. The first 4 were started. Retry the remaining work in a later step with at most 4 subagent calls.",
+        },
+        subagentName: "agent",
+      },
+    ]);
+    expect(result.sessionState).toEqual(expect.any(Object));
+  });
+
   it("starts subagent child drivers on the latest deployment", async () => {
     vi.stubEnv("VERCEL_ENV", "production");
     const compiledArtifactsSource = {} as never;
@@ -572,6 +654,22 @@ describe("dispatchRuntimeActionsStep", () => {
         subagentName: "research",
       },
     ]);
+    expect(result.sessionState).toMatchObject({
+      snapshot: {
+        session: {
+          state: {
+            "eve.runtime.subagentLimits": {
+              stepCalls: {
+                acceptedCalls: 1,
+                requestedCalls: 1,
+                stepIndex: 0,
+                turnId: "turn_0",
+              },
+            },
+          },
+        },
+      },
+    });
     expect(result.sessionState).toEqual(
       expect.objectContaining({
         hasProxyInputRequests: false,

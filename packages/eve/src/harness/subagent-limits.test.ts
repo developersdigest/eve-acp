@@ -3,6 +3,7 @@ import { jsonSchema } from "ai";
 
 import {
   applySubagentLimits,
+  DEFAULT_MAX_SUBAGENT_CALLS_PER_STEP,
   DEFAULT_MAX_SUBAGENT_DEPTH,
   filterAdvertisedSubagentTools,
   resolveEffectiveSubagentLimits,
@@ -38,6 +39,7 @@ function createSubagentAction(index: number): RuntimeSubagentCallActionRequest {
 describe("resolveEffectiveSubagentLimits", () => {
   it("uses eve defaults when no limits are authored or inherited", () => {
     expect(resolveEffectiveSubagentLimits({})).toEqual({
+      maxCallsPerStep: DEFAULT_MAX_SUBAGENT_CALLS_PER_STEP,
       maxDepth: DEFAULT_MAX_SUBAGENT_DEPTH,
     });
   });
@@ -46,10 +48,12 @@ describe("resolveEffectiveSubagentLimits", () => {
     expect(
       resolveEffectiveSubagentLimits({
         authored: {
+          maxCallsPerStep: 8,
           maxDepth: 6,
         },
       }),
     ).toEqual({
+      maxCallsPerStep: 8,
       maxDepth: 6,
     });
   });
@@ -58,10 +62,12 @@ describe("resolveEffectiveSubagentLimits", () => {
     expect(
       resolveEffectiveSubagentLimits({
         inherited: {
+          maxCallsPerStep: 8,
           maxDepth: 6,
         },
       }),
     ).toEqual({
+      maxCallsPerStep: 8,
       maxDepth: 6,
     });
   });
@@ -70,65 +76,99 @@ describe("resolveEffectiveSubagentLimits", () => {
     expect(
       resolveEffectiveSubagentLimits({
         authored: {
+          maxCallsPerStep: 5,
           maxDepth: 10,
         },
         inherited: {
+          maxCallsPerStep: 8,
           maxDepth: 6,
         },
       }),
     ).toEqual({
+      maxCallsPerStep: 5,
       maxDepth: 6,
     });
   });
 });
 
 describe("applySubagentLimits", () => {
-  it("rejects stale subagent calls once depth reaches the configured maximum", () => {
+  it("uses configured per-step fan-out limits from session state", () => {
     const session = setSubagentLimitState({
-      depth: 2,
+      depth: undefined,
       limits: {
-        maxDepth: 2,
+        maxCallsPerStep: 2,
+        maxDepth: 4,
       },
       session: createSession(),
     });
 
     const result = applySubagentLimits({
-      actions: [createSubagentAction(1)],
+      actions: [createSubagentAction(1), createSubagentAction(2), createSubagentAction(3)],
       session,
     });
 
-    expect(result.actions).toEqual([]);
+    expect(result.actions.map((action) => action.callId)).toEqual(["call-1", "call-2"]);
     expect(result.rejectedResults).toEqual([
       {
-        callId: "call-1",
+        callId: "call-3",
         isError: true,
         kind: "subagent-result",
         output: {
-          code: "EVE_SUBAGENT_DEPTH_LIMIT_EXCEEDED",
+          code: "EVE_SUBAGENT_STEP_LIMIT_EXCEEDED",
           message:
-            "Maximum subagent depth reached. Do not retry this subagent call; complete the work in this session or return a partial result.",
+            "This step requested 3 subagent calls, but eve allows 2. The first 2 were started. Retry the remaining work in a later step with at most 2 subagent calls.",
         },
         subagentName: "agent",
       },
     ]);
   });
 
-  it("allows subagent calls while depth remains below the configured maximum", () => {
+  it("shares the per-step fan-out limit across split runtime action batches", () => {
     const session = setSubagentLimitState({
-      depth: 1,
+      depth: undefined,
       limits: {
-        maxDepth: 2,
+        maxCallsPerStep: 1,
+        maxDepth: 4,
       },
       session: createSession(),
     });
 
-    const result = applySubagentLimits({
+    const first = applySubagentLimits({
       actions: [createSubagentAction(1)],
       session,
+      step: { stepIndex: 0, turnId: "turn_0" },
     });
 
-    expect(result.actions.map((action) => action.callId)).toEqual(["call-1"]);
-    expect(result.rejectedResults).toEqual([]);
+    const second = applySubagentLimits({
+      actions: [createSubagentAction(2)],
+      session: first.session,
+      step: { stepIndex: 0, turnId: "turn_0" },
+    });
+
+    const nextStep = applySubagentLimits({
+      actions: [createSubagentAction(3)],
+      session: second.session,
+      step: { stepIndex: 1, turnId: "turn_0" },
+    });
+
+    expect(first.actions.map((action) => action.callId)).toEqual(["call-1"]);
+    expect(first.rejectedResults).toEqual([]);
+    expect(second.actions).toEqual([]);
+    expect(second.rejectedResults).toEqual([
+      {
+        callId: "call-2",
+        isError: true,
+        kind: "subagent-result",
+        output: {
+          code: "EVE_SUBAGENT_STEP_LIMIT_EXCEEDED",
+          message:
+            "This step requested 2 subagent calls, but eve allows 1. The first 1 were started. Retry the remaining work in a later step with at most 1 subagent calls.",
+        },
+        subagentName: "agent",
+      },
+    ]);
+    expect(nextStep.actions.map((action) => action.callId)).toEqual(["call-3"]);
+    expect(nextStep.rejectedResults).toEqual([]);
   });
 });
 
@@ -176,6 +216,7 @@ describe("filterAdvertisedSubagentTools", () => {
     const session = setSubagentLimitState({
       depth: 1,
       limits: {
+        maxCallsPerStep: 4,
         maxDepth: 2,
       },
       session: createSession(),
@@ -209,6 +250,7 @@ describe("filterAdvertisedSubagentTools", () => {
     const session = setSubagentLimitState({
       depth: 2,
       limits: {
+        maxCallsPerStep: 4,
         maxDepth: 2,
       },
       session: createSession(),
