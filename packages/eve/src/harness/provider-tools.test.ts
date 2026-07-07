@@ -18,7 +18,7 @@ import {
 const {
   anthropicWebSearch_20250305,
   anthropicWebSearch_20260209,
-  gatewayFirecrawlSearch,
+  firecrawlSearch,
   gatewayParallelSearch,
   googleSearch,
   openaiWebSearch,
@@ -29,10 +29,14 @@ const {
   anthropicWebSearch_20260209: vi.fn(() => ({
     providerTool: "anthropic.webSearch_20260209",
   })),
-  gatewayFirecrawlSearch: vi.fn(() => ({ providerTool: "gateway.firecrawlSearch" })),
+  firecrawlSearch: vi.fn(),
   gatewayParallelSearch: vi.fn(() => ({ providerTool: "gateway.parallelSearch" })),
   googleSearch: vi.fn(() => ({ providerTool: "google.googleSearch" })),
   openaiWebSearch: vi.fn(() => ({ providerTool: "openai.webSearch" })),
+}));
+
+vi.mock("#execution/firecrawl/client.js", () => ({
+  firecrawlSearch,
 }));
 
 vi.mock("#compiled/@ai-sdk/anthropic/index.js", () => ({
@@ -66,7 +70,6 @@ vi.mock("ai", async () => {
     ...actual,
     gateway: {
       tools: {
-        firecrawlSearch: gatewayFirecrawlSearch,
         parallelSearch: gatewayParallelSearch,
       },
     },
@@ -81,7 +84,7 @@ describe("resolveWebSearchBackend", () => {
   beforeEach(() => {
     anthropicWebSearch_20250305.mockClear();
     anthropicWebSearch_20260209.mockClear();
-    gatewayFirecrawlSearch.mockClear();
+    firecrawlSearch.mockReset();
     gatewayParallelSearch.mockClear();
     googleSearch.mockClear();
     openaiWebSearch.mockClear();
@@ -192,30 +195,36 @@ describe("resolveWebSearchBackend", () => {
     expect(getOutputJsonSchema(tool)).toEqual(WEB_SEARCH_PARALLEL_OUTPUT_SCHEMA);
   });
 
-  it("uses gateway firecrawlSearch for the Firecrawl backend", async () => {
+  it("builds a keyless Firecrawl client tool for the Firecrawl backend", async () => {
+    firecrawlSearch.mockResolvedValueOnce([
+      { url: "https://example.com", title: "Example", description: "An example", position: 1 },
+    ]);
+
     const tool = await resolveWebSearchProviderTool("firecrawl");
 
-    expect(gatewayFirecrawlSearch).toHaveBeenCalledTimes(1);
-    expect(tool).toMatchObject({ providerTool: "gateway.firecrawlSearch" });
     expect(getOutputJsonSchema(tool)).toEqual(WEB_SEARCH_FIRECRAWL_OUTPUT_SCHEMA);
+
+    const execute = (tool as { execute: (input: unknown, options: unknown) => Promise<unknown> })
+      .execute;
+    const output = await execute({ query: "example", limit: 3 }, { abortSignal: undefined });
+
+    expect(firecrawlSearch).toHaveBeenCalledWith("example", { limit: 3, signal: undefined });
+    expect(output).toEqual({
+      results: [
+        { url: "https://example.com", title: "Example", description: "An example", position: 1 },
+      ],
+    });
   });
 
-  it("falls back to gateway parallelSearch when firecrawlSearch is unavailable", async () => {
-    const { gateway } = await import("ai");
-    const tools = gateway.tools as { firecrawlSearch?: unknown; parallelSearch: unknown };
-    const saved = tools.firecrawlSearch;
-    delete tools.firecrawlSearch;
+  it("returns a structured error when the keyless Firecrawl call fails", async () => {
+    firecrawlSearch.mockRejectedValueOnce(new Error("rate limited"));
 
-    try {
-      const tool = await resolveWebSearchProviderTool("firecrawl");
+    const tool = await resolveWebSearchProviderTool("firecrawl");
+    const execute = (tool as { execute: (input: unknown, options: unknown) => Promise<unknown> })
+      .execute;
+    const output = await execute({ query: "example" }, { abortSignal: undefined });
 
-      expect(gatewayFirecrawlSearch).not.toHaveBeenCalled();
-      expect(gatewayParallelSearch).toHaveBeenCalledTimes(1);
-      expect(tool).toMatchObject({ providerTool: "gateway.parallelSearch" });
-      expect(getOutputJsonSchema(tool)).toEqual(WEB_SEARCH_PARALLEL_OUTPUT_SCHEMA);
-    } finally {
-      tools.firecrawlSearch = saved;
-    }
+    expect(output).toEqual({ error: "api_error", message: "rate limited" });
   });
 
   it("resolves output schemas per selected backend", () => {

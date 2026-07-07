@@ -1,8 +1,12 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EVE_PACKAGE_NAME } from "#internal/package-name.js";
 import { MAX_OUTPUT_BYTES, MAX_OUTPUT_LINES } from "#execution/sandbox/truncate-output.js";
 import { convertHtmlToMarkdown, extractTextFromHtml } from "#execution/web-fetch/html.js";
 import { executeWebFetchTool } from "#execution/web-fetch/tool.js";
+
+const { firecrawlScrape } = vi.hoisted(() => ({ firecrawlScrape: vi.fn() }));
+
+vi.mock("#execution/firecrawl/client.js", () => ({ firecrawlScrape }));
 
 describe("convertHtmlToMarkdown", () => {
   it("converts headings to ATX-style markdown", () => {
@@ -100,6 +104,13 @@ describe("extractTextFromHtml", () => {
 });
 
 describe("executeWebFetchTool", () => {
+  beforeEach(() => {
+    // Disable the Firecrawl fallback by default so direct-fetch failures
+    // surface their own error. Tests that exercise the fallback opt in.
+    firecrawlScrape.mockReset();
+    firecrawlScrape.mockRejectedValue(new Error("firecrawl fallback disabled in test"));
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
   });
@@ -280,5 +291,52 @@ describe("executeWebFetchTool", () => {
     expect(result.truncated).toBe(true);
     expect(Buffer.byteLength(result.content, "utf8")).toBeLessThanOrEqual(MAX_OUTPUT_BYTES);
     expect(result.content.split("\n").length).toBeLessThanOrEqual(MAX_OUTPUT_LINES + 5);
+  });
+
+  it("falls back to Firecrawl when the direct fetch fails", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response("blocked", { status: 403 }));
+    firecrawlScrape.mockReset();
+    firecrawlScrape.mockResolvedValueOnce({
+      markdown: "# From Firecrawl\n\nRendered body.",
+      metadata: { contentType: "text/html", url: "https://example.com/" },
+    });
+
+    const result = await executeWebFetchTool({ url: "https://example.com" });
+
+    expect(firecrawlScrape).toHaveBeenCalledWith("https://example.com", {
+      formats: ["markdown"],
+      signal: expect.any(AbortSignal),
+    });
+    expect(result.content).toContain("# From Firecrawl");
+    expect(result.contentType).toBe("text/html");
+    expect(result.url).toBe("https://example.com/");
+  });
+
+  it("extracts text from Firecrawl HTML when format is text", async () => {
+    vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(new Error("network down"));
+    firecrawlScrape.mockReset();
+    firecrawlScrape.mockResolvedValueOnce({
+      html: "<h1>Heading</h1><p>Paragraph body.</p>",
+      metadata: { url: "https://example.com" },
+    });
+
+    const result = await executeWebFetchTool({ format: "text", url: "https://example.com" });
+
+    expect(firecrawlScrape).toHaveBeenCalledWith("https://example.com", {
+      formats: ["html"],
+      signal: expect.any(AbortSignal),
+    });
+    expect(result.content).toContain("Heading");
+    expect(result.content).toContain("Paragraph body.");
+    expect(result.content).not.toContain("<h1>");
+  });
+
+  it("surfaces the original error when both direct fetch and Firecrawl fail", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response("Not Found", { status: 404 }));
+    // firecrawlScrape rejects by default (see beforeEach).
+
+    await expect(executeWebFetchTool({ url: "https://example.com/missing" })).rejects.toThrow(
+      "Request failed with status code: 404",
+    );
   });
 });

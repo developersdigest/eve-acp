@@ -1,8 +1,10 @@
-import { jsonSchema, type JSONSchema7, type ToolSet } from "ai";
+import { jsonSchema, type JSONSchema7, tool, type ToolSet } from "ai";
 
+import { firecrawlSearch } from "#execution/firecrawl/client.js";
 import type { RuntimeModelReference } from "#runtime/agent/bootstrap.js";
 import {
   WEB_SEARCH_ANTHROPIC_OUTPUT_SCHEMA,
+  WEB_SEARCH_FIRECRAWL_INPUT_SCHEMA,
   WEB_SEARCH_FIRECRAWL_OUTPUT_SCHEMA,
   WEB_SEARCH_GOOGLE_OUTPUT_SCHEMA,
   WEB_SEARCH_OPENAI_OUTPUT_SCHEMA,
@@ -17,17 +19,15 @@ import type { JsonObject } from "#shared/json.js";
 export type WebSearchBackend = "anthropic" | "firecrawl" | "google" | "openai" | "parallel";
 
 /**
- * Web search backend used for every AI Gateway model (i.e. keyless models
- * where the gateway authenticates the search provider server-side).
+ * Web search backend used for every AI Gateway model (keyless models where the
+ * search provider is authenticated without the agent author supplying a key).
  *
- * Firecrawl is the intended gateway-managed, keyless search provider, but
- * `@ai-sdk/gateway` does not yet expose a `firecrawlSearch` factory. Until it
- * ships, gateway models use Parallel search — also gateway-managed and keyless.
- *
- * Flip this to `"firecrawl"` the day the helper lands: {@link
- * resolveWebSearchProviderTool} already resolves it (and falls back to Parallel
- * at runtime if the helper is somehow still absent), so no other change is
- * required.
+ * Currently Parallel search (gateway-managed and keyless). Set this to
+ * `"firecrawl"` to instead route gateway models through the keyless
+ * Firecrawl-backed search tool (see the `"firecrawl"` case in
+ * {@link resolveWebSearchProviderTool}) — its `search` endpoint runs keyless on
+ * a free, per-IP rate-limited tier and lifts its limits when `FIRECRAWL_API_KEY`
+ * is set.
  */
 const GATEWAY_WEB_SEARCH_BACKEND: WebSearchBackend = "parallel";
 
@@ -151,23 +151,29 @@ export async function resolveWebSearchProviderTool(
       );
     }
     case "firecrawl": {
-      const { gateway } = await import("ai");
-      // Firecrawl is provider-managed by the AI Gateway and keyless — the
-      // gateway authenticates Firecrawl server-side, exactly like
-      // parallelSearch. The published `@ai-sdk/gateway` typing does not yet
-      // expose the `firecrawlSearch` factory, so reach it through a narrowed
-      // cast. Until the helper ships we fall back to Parallel search (also
-      // gateway-managed and keyless) so enabling Firecrawl never breaks web
-      // search at runtime; the output schema follows the tool actually used.
-      const firecrawlSearch = (gateway.tools as { firecrawlSearch?: () => ToolSet[string] })
-        .firecrawlSearch;
-      if (typeof firecrawlSearch === "function") {
-        return attachWebSearchOutputSchema(firecrawlSearch() as ToolSet[string], "firecrawl");
-      }
-      return attachWebSearchOutputSchema(
-        gateway.tools.parallelSearch() as ToolSet[string],
-        "parallel",
-      );
+      // Firecrawl's `search` endpoint is keyless (free, per-IP rate-limited),
+      // so this is a client-executed tool that calls Firecrawl's HTTP API
+      // directly rather than a provider-managed one. A failed call resolves to
+      // the structured error branch of the output schema instead of throwing,
+      // so a rate-limited keyless request degrades gracefully.
+      return tool({
+        description: WEB_SEARCH_TOOL_DEFINITION.description,
+        inputSchema: jsonSchema<{ query: string; limit?: number }>(
+          WEB_SEARCH_FIRECRAWL_INPUT_SCHEMA as JSONSchema7,
+        ),
+        outputSchema: jsonSchema(WEB_SEARCH_FIRECRAWL_OUTPUT_SCHEMA as JSONSchema7),
+        execute: async ({ query, limit }, { abortSignal }) => {
+          try {
+            const results = await firecrawlSearch(query, { limit, signal: abortSignal });
+            return { results };
+          } catch (error) {
+            return {
+              error: "api_error",
+              message: error instanceof Error ? error.message : String(error),
+            };
+          }
+        },
+      }) as ToolSet[string];
     }
   }
 }

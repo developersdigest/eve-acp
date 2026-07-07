@@ -186,12 +186,34 @@ export const WEB_SEARCH_PARALLEL_OUTPUT_SCHEMA: JsonObject = {
 };
 
 /**
- * Output schema for AI Gateway's provider-managed `firecrawlSearch` tool.
+ * Input schema for the keyless Firecrawl-backed web search tool.
  *
- * Mirrors the {@link WEB_SEARCH_PARALLEL_OUTPUT_SCHEMA} shape (an `anyOf` of a
- * success payload and a gateway error payload) so the harness can attach it the
- * same way. Firecrawl is gateway-managed and keyless — the gateway authenticates
- * Firecrawl server-side, exactly like Parallel search.
+ * The client-executed Firecrawl tool defines a concrete input contract (unlike
+ * the provider-managed backends, whose inputs are provider-defined at step
+ * time), so the model knows to pass a natural-language `query`.
+ */
+export const WEB_SEARCH_FIRECRAWL_INPUT_SCHEMA: JsonObject = {
+  additionalProperties: false,
+  properties: {
+    limit: {
+      description: "Maximum number of results to return. Defaults to 5.",
+      type: "number",
+    },
+    query: {
+      description: "The search query.",
+      type: "string",
+    },
+  },
+  required: ["query"],
+  type: "object",
+};
+
+/**
+ * Output schema for the keyless Firecrawl-backed web search tool.
+ *
+ * An `anyOf` of a success payload (ranked web results from Firecrawl's
+ * `POST /v2/search`) and an error payload, so a failed keyless call surfaces a
+ * structured error to the model rather than throwing.
  */
 export const WEB_SEARCH_FIRECRAWL_OUTPUT_SCHEMA: JsonObject = {
   $schema: "http://json-schema.org/draft-07/schema#",
@@ -204,21 +226,15 @@ export const WEB_SEARCH_FIRECRAWL_OUTPUT_SCHEMA: JsonObject = {
             additionalProperties: false,
             properties: {
               description: { type: "string" },
-              markdown: {
-                anyOf: [{ type: "string" }, { type: "null" }],
-              },
-              publishDate: {
-                anyOf: [{ type: "string" }, { type: "null" }],
-              },
+              position: { type: "number" },
               title: { type: "string" },
               url: { type: "string" },
             },
-            required: ["url", "title"],
+            required: ["url", "title", "description"],
             type: "object",
           },
           type: "array",
         },
-        searchId: { type: "string" },
       },
       required: ["results"],
       type: "object",
@@ -238,7 +254,6 @@ export const WEB_SEARCH_FIRECRAWL_OUTPUT_SCHEMA: JsonObject = {
           type: "string",
         },
         message: { type: "string" },
-        statusCode: { type: "number" },
       },
       required: ["error", "message"],
       type: "object",

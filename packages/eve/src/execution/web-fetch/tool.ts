@@ -1,4 +1,5 @@
 import { EVE_PACKAGE_NAME } from "#internal/package-name.js";
+import { firecrawlScrape, type FirecrawlScrapeFormat } from "#execution/firecrawl/client.js";
 import { truncateHead } from "#execution/sandbox/truncate-output.js";
 import { convertHtmlToMarkdown, extractTextFromHtml } from "#execution/web-fetch/html.js";
 
@@ -74,6 +75,31 @@ export async function executeWebFetchTool(
     options?.abortSignal === undefined
       ? timeoutSignal
       : AbortSignal.any([options.abortSignal, timeoutSignal]);
+
+  try {
+    return await fetchDirect(url, format, signal);
+  } catch (directError) {
+    // A plain fetch fails on JavaScript-rendered pages and hosts that block
+    // non-browser clients. Fall back to Firecrawl's keyless scrape endpoint,
+    // which renders JS and rotates proxies. If that also fails, surface the
+    // original error — it is the more relevant one for a simple URL.
+    try {
+      return await fetchViaFirecrawl(url, format, signal);
+    } catch {
+      throw directError;
+    }
+  }
+}
+
+/**
+ * Fetches {@link url} with a plain HTTP request and converts the body to the
+ * requested {@link format}. This is the fast, keyless default path.
+ */
+async function fetchDirect(
+  url: string,
+  format: Format,
+  signal: AbortSignal,
+): Promise<WebFetchResult> {
   const headers = buildHeaders(format);
 
   const initial = await fetch(url, { headers, signal });
@@ -126,6 +152,45 @@ export async function executeWebFetchTool(
     contentType,
     truncated,
     url,
+  };
+}
+
+/**
+ * Fetches {@link url} through Firecrawl's keyless scrape endpoint and converts
+ * the result to the requested {@link format}. Used as a fallback when a plain
+ * fetch cannot reach the page (JavaScript-rendered content, bot blocks).
+ */
+async function fetchViaFirecrawl(
+  url: string,
+  format: Format,
+  signal: AbortSignal,
+): Promise<WebFetchResult> {
+  // Firecrawl returns Markdown or HTML; "text" is derived from the HTML.
+  const scrapeFormat: FirecrawlScrapeFormat =
+    format === "html" || format === "text" ? "html" : "markdown";
+  const data = await firecrawlScrape(url, { formats: [scrapeFormat], signal });
+
+  let rawContent: string;
+
+  if (format === "markdown") {
+    rawContent = data.markdown ?? (data.html !== undefined ? convertHtmlToMarkdown(data.html) : "");
+  } else if (format === "text") {
+    rawContent = data.html !== undefined ? extractTextFromHtml(data.html) : (data.markdown ?? "");
+  } else {
+    rawContent = data.html ?? "";
+  }
+
+  if (rawContent === "") {
+    throw new Error("Firecrawl returned no content for the requested format.");
+  }
+
+  const { output: content, truncated } = truncateHead(rawContent);
+
+  return {
+    content,
+    contentType: data.metadata?.contentType ?? "",
+    truncated,
+    url: data.metadata?.url ?? data.metadata?.sourceURL ?? url,
   };
 }
 
