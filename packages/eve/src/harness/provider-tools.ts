@@ -3,6 +3,7 @@ import { jsonSchema, type JSONSchema7, type ToolSet } from "ai";
 import type { RuntimeModelReference } from "#runtime/agent/bootstrap.js";
 import {
   WEB_SEARCH_ANTHROPIC_OUTPUT_SCHEMA,
+  WEB_SEARCH_FIRECRAWL_OUTPUT_SCHEMA,
   WEB_SEARCH_GOOGLE_OUTPUT_SCHEMA,
   WEB_SEARCH_OPENAI_OUTPUT_SCHEMA,
   WEB_SEARCH_PARALLEL_OUTPUT_SCHEMA,
@@ -13,7 +14,22 @@ import type { JsonObject } from "#shared/json.js";
 /**
  * The provider backend resolved for one web search tool invocation.
  */
-export type WebSearchBackend = "anthropic" | "google" | "openai" | "parallel";
+export type WebSearchBackend = "anthropic" | "firecrawl" | "google" | "openai" | "parallel";
+
+/**
+ * Web search backend used for every AI Gateway model (i.e. keyless models
+ * where the gateway authenticates the search provider server-side).
+ *
+ * Firecrawl is the intended gateway-managed, keyless search provider, but
+ * `@ai-sdk/gateway` does not yet expose a `firecrawlSearch` factory. Until it
+ * ships, gateway models use Parallel search — also gateway-managed and keyless.
+ *
+ * Flip this to `"firecrawl"` the day the helper lands: {@link
+ * resolveWebSearchProviderTool} already resolves it (and falls back to Parallel
+ * at runtime if the helper is somehow still absent), so no other change is
+ * required.
+ */
+const GATEWAY_WEB_SEARCH_BACKEND: WebSearchBackend = "parallel";
 
 /**
  * Maps an upstream provider tool type (the literal `type` string the AI SDK
@@ -55,6 +71,8 @@ export function resolveWebSearchOutputSchema(backend: WebSearchBackend): JsonObj
   switch (backend) {
     case "anthropic":
       return WEB_SEARCH_ANTHROPIC_OUTPUT_SCHEMA;
+    case "firecrawl":
+      return WEB_SEARCH_FIRECRAWL_OUTPUT_SCHEMA;
     case "google":
       return WEB_SEARCH_GOOGLE_OUTPUT_SCHEMA;
     case "openai":
@@ -67,7 +85,7 @@ export function resolveWebSearchOutputSchema(backend: WebSearchBackend): JsonObj
 /**
  * Determines the web search backend for a model reference.
  *
- * - All AI Gateway models: Parallel search via gateway
+ * - All AI Gateway models: {@link GATEWAY_WEB_SEARCH_BACKEND} (keyless, gateway-managed)
  * - Direct/BYO OpenAI models: native OpenAI search
  * - Direct/BYO Anthropic models: native Anthropic search
  * - Direct/BYO Google models: native Google search grounding
@@ -75,7 +93,7 @@ export function resolveWebSearchOutputSchema(backend: WebSearchBackend): JsonObj
  */
 export function resolveWebSearchBackend(modelRef: RuntimeModelReference): WebSearchBackend | null {
   if (modelRef.source === undefined) {
-    return "parallel";
+    return GATEWAY_WEB_SEARCH_BACKEND;
   }
 
   const providerId = modelRef.id.split("/")[0] ?? "";
@@ -130,6 +148,25 @@ export async function resolveWebSearchProviderTool(
       return attachWebSearchOutputSchema(
         gateway.tools.parallelSearch() as ToolSet[string],
         backend,
+      );
+    }
+    case "firecrawl": {
+      const { gateway } = await import("ai");
+      // Firecrawl is provider-managed by the AI Gateway and keyless — the
+      // gateway authenticates Firecrawl server-side, exactly like
+      // parallelSearch. The published `@ai-sdk/gateway` typing does not yet
+      // expose the `firecrawlSearch` factory, so reach it through a narrowed
+      // cast. Until the helper ships we fall back to Parallel search (also
+      // gateway-managed and keyless) so enabling Firecrawl never breaks web
+      // search at runtime; the output schema follows the tool actually used.
+      const firecrawlSearch = (gateway.tools as { firecrawlSearch?: () => ToolSet[string] })
+        .firecrawlSearch;
+      if (typeof firecrawlSearch === "function") {
+        return attachWebSearchOutputSchema(firecrawlSearch() as ToolSet[string], "firecrawl");
+      }
+      return attachWebSearchOutputSchema(
+        gateway.tools.parallelSearch() as ToolSet[string],
+        "parallel",
       );
     }
   }

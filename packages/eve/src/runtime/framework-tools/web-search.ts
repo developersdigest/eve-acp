@@ -186,6 +186,67 @@ export const WEB_SEARCH_PARALLEL_OUTPUT_SCHEMA: JsonObject = {
 };
 
 /**
+ * Output schema for AI Gateway's provider-managed `firecrawlSearch` tool.
+ *
+ * Mirrors the {@link WEB_SEARCH_PARALLEL_OUTPUT_SCHEMA} shape (an `anyOf` of a
+ * success payload and a gateway error payload) so the harness can attach it the
+ * same way. Firecrawl is gateway-managed and keyless — the gateway authenticates
+ * Firecrawl server-side, exactly like Parallel search.
+ */
+export const WEB_SEARCH_FIRECRAWL_OUTPUT_SCHEMA: JsonObject = {
+  $schema: "http://json-schema.org/draft-07/schema#",
+  anyOf: [
+    {
+      additionalProperties: false,
+      properties: {
+        results: {
+          items: {
+            additionalProperties: false,
+            properties: {
+              description: { type: "string" },
+              markdown: {
+                anyOf: [{ type: "string" }, { type: "null" }],
+              },
+              publishDate: {
+                anyOf: [{ type: "string" }, { type: "null" }],
+              },
+              title: { type: "string" },
+              url: { type: "string" },
+            },
+            required: ["url", "title"],
+            type: "object",
+          },
+          type: "array",
+        },
+        searchId: { type: "string" },
+      },
+      required: ["results"],
+      type: "object",
+    },
+    {
+      additionalProperties: false,
+      properties: {
+        error: {
+          enum: [
+            "api_error",
+            "rate_limit",
+            "timeout",
+            "invalid_input",
+            "configuration_error",
+            "unknown",
+          ],
+          type: "string",
+        },
+        message: { type: "string" },
+        statusCode: { type: "number" },
+      },
+      required: ["error", "message"],
+      type: "object",
+    },
+  ],
+};
+
+/**
  * Framework-provided web search tool definition.
  *
  * Omits `execute` — the execution layer skips executor creation for tools

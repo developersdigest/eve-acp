@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RuntimeModelReference } from "#runtime/agent/bootstrap.js";
 import {
   WEB_SEARCH_ANTHROPIC_OUTPUT_SCHEMA,
+  WEB_SEARCH_FIRECRAWL_OUTPUT_SCHEMA,
   WEB_SEARCH_GOOGLE_OUTPUT_SCHEMA,
   WEB_SEARCH_OPENAI_OUTPUT_SCHEMA,
   WEB_SEARCH_PARALLEL_OUTPUT_SCHEMA,
@@ -17,6 +18,7 @@ import {
 const {
   anthropicWebSearch_20250305,
   anthropicWebSearch_20260209,
+  gatewayFirecrawlSearch,
   gatewayParallelSearch,
   googleSearch,
   openaiWebSearch,
@@ -27,6 +29,7 @@ const {
   anthropicWebSearch_20260209: vi.fn(() => ({
     providerTool: "anthropic.webSearch_20260209",
   })),
+  gatewayFirecrawlSearch: vi.fn(() => ({ providerTool: "gateway.firecrawlSearch" })),
   gatewayParallelSearch: vi.fn(() => ({ providerTool: "gateway.parallelSearch" })),
   googleSearch: vi.fn(() => ({ providerTool: "google.googleSearch" })),
   openaiWebSearch: vi.fn(() => ({ providerTool: "openai.webSearch" })),
@@ -63,6 +66,7 @@ vi.mock("ai", async () => {
     ...actual,
     gateway: {
       tools: {
+        firecrawlSearch: gatewayFirecrawlSearch,
         parallelSearch: gatewayParallelSearch,
       },
     },
@@ -77,6 +81,7 @@ describe("resolveWebSearchBackend", () => {
   beforeEach(() => {
     anthropicWebSearch_20250305.mockClear();
     anthropicWebSearch_20260209.mockClear();
+    gatewayFirecrawlSearch.mockClear();
     gatewayParallelSearch.mockClear();
     googleSearch.mockClear();
     openaiWebSearch.mockClear();
@@ -187,8 +192,35 @@ describe("resolveWebSearchBackend", () => {
     expect(getOutputJsonSchema(tool)).toEqual(WEB_SEARCH_PARALLEL_OUTPUT_SCHEMA);
   });
 
+  it("uses gateway firecrawlSearch for the Firecrawl backend", async () => {
+    const tool = await resolveWebSearchProviderTool("firecrawl");
+
+    expect(gatewayFirecrawlSearch).toHaveBeenCalledTimes(1);
+    expect(tool).toMatchObject({ providerTool: "gateway.firecrawlSearch" });
+    expect(getOutputJsonSchema(tool)).toEqual(WEB_SEARCH_FIRECRAWL_OUTPUT_SCHEMA);
+  });
+
+  it("falls back to gateway parallelSearch when firecrawlSearch is unavailable", async () => {
+    const { gateway } = await import("ai");
+    const tools = gateway.tools as { firecrawlSearch?: unknown; parallelSearch: unknown };
+    const saved = tools.firecrawlSearch;
+    delete tools.firecrawlSearch;
+
+    try {
+      const tool = await resolveWebSearchProviderTool("firecrawl");
+
+      expect(gatewayFirecrawlSearch).not.toHaveBeenCalled();
+      expect(gatewayParallelSearch).toHaveBeenCalledTimes(1);
+      expect(tool).toMatchObject({ providerTool: "gateway.parallelSearch" });
+      expect(getOutputJsonSchema(tool)).toEqual(WEB_SEARCH_PARALLEL_OUTPUT_SCHEMA);
+    } finally {
+      tools.firecrawlSearch = saved;
+    }
+  });
+
   it("resolves output schemas per selected backend", () => {
     expect(resolveWebSearchOutputSchema("anthropic")).toBe(WEB_SEARCH_ANTHROPIC_OUTPUT_SCHEMA);
+    expect(resolveWebSearchOutputSchema("firecrawl")).toBe(WEB_SEARCH_FIRECRAWL_OUTPUT_SCHEMA);
     expect(resolveWebSearchOutputSchema("google")).toBe(WEB_SEARCH_GOOGLE_OUTPUT_SCHEMA);
     expect(resolveWebSearchOutputSchema("openai")).toBe(WEB_SEARCH_OPENAI_OUTPUT_SCHEMA);
     expect(resolveWebSearchOutputSchema("parallel")).toBe(WEB_SEARCH_PARALLEL_OUTPUT_SCHEMA);
